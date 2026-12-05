@@ -234,6 +234,7 @@
     setConnection(connected);
   }
   function showDetailActions(bill) {
+    if(!bill){$('detail-dialog').close();activeDetail=null;return;}
     const recurrence = (data.recurrences || []).find(r=>r.id===bill.recurrence_id);
     $('detail-recurrence').textContent = recurrence ? `Monthly: day ${recurrence.anchor_day} (last valid day in shorter months). Schedule ${recurrence.active ? 'active' : 'cancelled'}.` : '';
     $('detail-actions').innerHTML = (data.user.admin && bill.can_manage && !data.emergency) ? `<button class="button secondary reassign-payer" data-id="${bill.id}" data-online aria-label="Change primary payer">Change payer</button>${FBTCorrections.controls('bill',bill.id)}` : FBTCorrections.controls('bill',bill.id);
@@ -285,7 +286,7 @@
   function showLoanDetails(id,preserve=false) {
     activeDetail={kind:'loan',id};
     const loan=data.loans.find(loan=>loan.id===id);
-    if(!loan) return;
+    if(!loan){$('detail-dialog').close();activeDetail=null;return;}
     const bills=data.bills.filter(bill=>bill.loan_id===id);
     if(!preserve)$('detail-dialog').close();
     $('detail-title').textContent=loan.title;
