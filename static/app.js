@@ -649,7 +649,7 @@
   window.addEventListener('storage',event => { if(event.key === 'fbt-cleared') { signingOut = true; data = null; document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close()); document.querySelectorAll('.page').forEach(page=>page.hidden=true); location.reload(); } });
   let workerRegistration;
   function updateVersionNotice(){$('version-notice').hidden=!workerRegistration?.waiting||hasDraft();}
-  new MutationObserver(updateVersionNotice).observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
+  new MutationObserver(updateVersionNotice).observe(document.body,{subtree:true,attributes:true,attributeFilter:['open','data-busy']});
   $('apply-version').addEventListener('click',()=>{if(hasDraft()||!workerRegistration?.waiting)return;workerRegistration.waiting.postMessage({type:'ACTIVATE_WHEN_READY'});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!hasDraft())location.reload();},{once:true});});
   document.addEventListener('change',event=>{if(event.target.form=== $('server-form'))$('server-form').dataset.recordVersion ||= data?.settings_version;});
   async function init() {
