@@ -1,5 +1,8 @@
 # NAS setup and operations
 
+For Overview breakdowns, draft-safe synchronization, payer labels, shared admin editing,
+and offline launches, see [the current behavior and deployment notes](OVERVIEW-SYNC-AND-OFFLINE.md).
+
 ## Receipt and QR storage upgrade
 
 Migration 0007 adds protected images and shared notes. **A database dump and .env alone are no longer a complete backup.** Use [the current upgrade, media backup and isolated restore guide](NOTES-RECEIPTS-QR-AND-REMINDERS.md), including `tools/backup_nas.sh`. Recreate the project with the updated Compose media volume. Earlier database-only examples below are components of a backup, not a complete recovery set.

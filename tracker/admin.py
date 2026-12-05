@@ -4,6 +4,7 @@ from django.contrib.auth.models import Group
 from django.contrib.auth.admin import UserAdmin, GroupAdmin
 from django.core import signing
 from django.http import HttpResponse
+from django.http import HttpResponseRedirect, Http404
 from .versions import version
 from .models import Bill, Payment, Loan, Recurrence, AuditEvent
 from .privacy import visible, audit_visible
@@ -25,7 +26,19 @@ class ReadOnlyAdmin(admin.ModelAdmin):
         return False
 
 
-for model in (Bill, Payment, Loan, Recurrence):
+class BillAdmin(ReadOnlyAdmin):
+    """Use the reviewed app editor, rather than a second accounting write path."""
+    def change_view(self, request, object_id, form_url='', extra_context=None):
+        if request.method != 'GET':
+            return HttpResponse('Use the reviewed bill editor to save changes.', status=405)
+        obj=self.get_queryset(request).filter(pk=object_id).first()
+        if not request.user.is_superuser or not obj or obj.removed:
+            raise Http404
+        return HttpResponseRedirect(f'/app/#bills?bill={obj.pk}&edit=1')
+
+
+admin.site.register(Bill, BillAdmin)
+for model in (Payment, Loan, Recurrence):
     admin.site.register(model, ReadOnlyAdmin)
 
 

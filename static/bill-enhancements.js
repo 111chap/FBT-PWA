@@ -35,7 +35,7 @@
     configure(value){config=value;},
     update(snapshot,connected,pending){
       data=snapshot;online=connected&&!pending;$('qr-settings-open').hidden=!data.user.admin;
-      if(!online){for(const id of ['qr-dialog','evidence-dialog','replacement-dialog'])$(id).close();$('qr-image').removeAttribute('src');$('evidence-images').replaceChildren();}
+      if(!online){for(const id of ['qr-dialog','evidence-dialog'])$(id).close();$('qr-image').removeAttribute('src');$('evidence-images').replaceChildren();for(const prefix of ['payment','replacement','qr-settings']){$(prefix+'-preview').removeAttribute('src');$(prefix+'-preview').hidden=true;}}
     },
     notesText(bill,loan){return `${loan?`Loan: ${loan.title}\n\n`:''}${bill.loan_id?'Current loan description':bill.recurrence_id?'Current schedule description':'Description'}: ${bill.shared_description||(!bill.loan_id&&!bill.recurrence_id?bill.notes:'')||'None added.'}${bill.loan_id||bill.recurrence_id?`\n\n${bill.loan_id?'Installment':'Occurrence'} notes: ${bill.notes||'None added.'}`:''}`;},
     descriptionControl(kind,record){return record?.can_manage&&!data?.emergency?`<button type="button" class="button secondary description-edit" data-kind="${kind}" data-record="${record.id}" data-online>Edit description</button>`:'';},

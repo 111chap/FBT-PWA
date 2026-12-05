@@ -7,6 +7,14 @@
   FBTEnhancements.configure({request:api,refresh:loadSnapshot,notify:toast});
   FBTCorrections.configure({request:api,refresh:loadSnapshot,notify:toast});
   let data = null, connected = false, pendingRefresh = false, checking = false, signingOut = false;
+  let snapshotGeneration=0, renderedFingerprint='', renderPending=false, monitorTimer, failures=0, reconnecting=false, wasDisconnected=false, activeDetail=null, breakdownScope=null, deepLinkHandled='';
+  const drafts=new WeakSet();
+  const hasDraft=()=>!!document.querySelector('dialog[open]:not(#detail-dialog):not(#breakdown-dialog):not(#profile-dialog)')||drafts.has($('server-form'))||!!document.querySelector('form[data-busy]');
+  document.addEventListener('input',e=>{if(e.target.form&&!e.target.form.closest('.view-filters')&&!['history-filters','audit-filters'].includes(e.target.form.id))drafts.add(e.target.form);});
+  document.addEventListener('reset',e=>{drafts.delete(e.target);setTimeout(flushRender,0);},true);
+  document.addEventListener('close',()=>setTimeout(flushRender,0),true);
+  const fingerprint=value=>JSON.stringify({...value,synced_at:''});
+  function flushRender(){if(renderPending&&!hasDraft()&&data){renderPending=false;render();}updateVersionNotice();}
   let auditEvents = [], auditPageNumber = 1, auditTransaction = '', selectedAudit = null, auditRequest = 0;
   let billSort='date-asc', loanSort='date-asc', historySort='date-desc', historyPage=1;
   const historyPageSize=25;
@@ -58,44 +66,53 @@
     try { await FBTOffline.write(data); }
     catch (exception) { error(exception.message + ' Your online records are safe, but this device may have an older offline copy.'); }
   }
-  async function loadEmergency(){const value=await api('/api/privacy/emergency/records/');data=value;pendingRefresh=false;setConnection(true);render();}
-  async function loadSnapshot(initial = false) {
+  async function loadEmergency(){const generation=++snapshotGeneration;const value=await api('/api/privacy/emergency/records/');if(generation!==snapshotGeneration||signingOut)return;data=value;pendingRefresh=false;setConnection(true);render();}
+  async function loadSnapshot(initial = false, background = false) {
     if(signingOut) return;
+    const generation=++snapshotGeneration;
     try {
       const response = await fetchTimed('/api/snapshot/');
+      if(signingOut||generation!==snapshotGeneration)return;
       if (response.status === 401) { await expired(); return; }
       if (!response.ok) throw new Error('Server temporarily unavailable.');
       const value = await response.json();
-      if(signingOut) return;
+      if(signingOut||generation!==snapshotGeneration) return;
       if (!FBTOffline.validateSnapshot(value)) throw new Error('Invalid snapshot.');
-      if ((data && value.user.id !== data.user.id) || (offlineEnabled && Number(localStorage.getItem('fbt-offline-owner')) !== value.user.id)) await purge();
+      if(data&&value.user.id!==data.user.id){await purge();data=null;document.querySelectorAll('dialog[open]').forEach(d=>d.close());document.querySelectorAll('.page').forEach(p=>p.hidden=true);location.replace('/app/');return;}
+      if (offlineEnabled && Number(localStorage.getItem('fbt-offline-owner')) !== value.user.id) await purge();
+      const changed=fingerprint(value)!==renderedFingerprint;
       data = value; pendingRefresh = false; setConnection(true); error('');
-      await saveCurrent(); render();
+      await saveCurrent();
+      if(generation!==snapshotGeneration||signingOut)return;
+      if(changed){renderedFingerprint=fingerprint(value);if(background&&hasDraft())renderPending=true;else{renderPending=false;render();}}else if(!background&&!hasDraft())render();
+      if(wasDisconnected){wasDisconnected=false;$('notice').hidden=false;$('notice-title').textContent='Home server connected again.';$('notice-copy').textContent='Your records are synchronized. You can refresh the saved copy again if needed.';$('refresh-snapshot').hidden=false;}
     } catch (exception) {
+      if(generation!==snapshotGeneration||signingOut)return;
       if (initial && offlineEnabled && !localStorage.getItem('fbt-logout-pending')) {
         try { const scope=Number(document.cookie.split('; ').find(v=>v.startsWith('fbt_account_scope='))?.split('=')[1]);data=Number.isInteger(scope)&&scope>0?await FBTOffline.read(scope):null; } catch (storageError) { error(storageError.message); }
       }
       pendingRefresh = false; setConnection(false);
-      if (data) render();
-      else { $('loading').innerHTML = '<h2>Your home server is out of reach.</h2><p>Join your home network and reload. To review bills offline later, first enable a saved copy in Setup & devices while connected.</p><p>Saved copies expire after seven days.</p>'; }
+      if(data&&!data.emergency&&!FBTOffline.validateSnapshot(data)){data=null;document.querySelectorAll('.page').forEach(p=>p.hidden=true);document.querySelectorAll('dialog[open]').forEach(d=>d.close());}
+      if (data && (!background||!hasDraft())) render(); else if(!data)showDisconnected();
     }
   }
   function setConnection(value) {
     connected = value;
-    if(data?.emergency&&!value){location.reload();return;}
+    if(data?.emergency&&!value){data=null;activeDetail=null;$('emergency-banner').hidden=true;document.querySelectorAll('dialog[open]').forEach(d=>d.close());document.querySelectorAll('.page').forEach(p=>p.hidden=true);showDisconnected();}
     if(data){FBTSecurity.update(data,value);FBTEnhancements.update(data,value,pendingRefresh);}
     if(data){FBTProfile.update(data,connected);FBTCorrections.update(data,connected,pendingRefresh);}
     $('connection-badge').className = 'badge ' + (value ? 'healthy' : 'warning');
-    $('connection-badge').textContent = value ? '● Home server connected' : '○ Offline · read-only';
+    $('connection-badge').textContent = value ? '● Home server connected' : reconnecting ? '◌ Reconnecting to home server' : '○ Not connected to your home server · Offline · read-only';
     $('home-copy').textContent = value ? 'Your home server is reachable. Your family is connected.' : 'You are viewing a saved copy. Updates need a connection to your home server.';
     document.querySelectorAll('[data-online]').forEach(button => button.disabled = !value || pendingRefresh || !!data?.emergency);
     $('server-form').querySelectorAll('input,button').forEach(input => input.disabled = !value || pendingRefresh || !data?.user.admin);
     $('export-link').hidden = !value;
     const showNotice = !value || pendingRefresh;
     $('notice').hidden = !showNotice;
-    $('notice-title').textContent = pendingRefresh ? 'Welcome back. New information may be available.' : 'A copy for when you are away.';
+    $('notice-title').textContent = pendingRefresh ? 'Home server connected again.' : 'Not connected to your home server';
     $('notice-copy').textContent = pendingRefresh ? 'Your home server is reachable again. Update this view before recording payments.' : data ? `Saved for ${data.user.name} on ${stamp(data.synced_at)}. Payments and amounts may have changed. Join your home network to update.` : 'Connect to your home server to load your family records.';
     $('refresh-snapshot').hidden = !pendingRefresh;
+    if(!value)wasDisconnected=true;
     if (!value) {
       auditRequest += 1;
       auditEvents = [];
@@ -222,7 +239,7 @@
     $('detail-actions').innerHTML = (data.user.admin && bill.can_manage && !data.emergency) ? `<button class="button secondary reassign-payer" data-id="${bill.id}" data-online aria-label="Change primary payer">Change payer</button>${FBTCorrections.controls('bill',bill.id)}` : FBTCorrections.controls('bill',bill.id);
     const sharedRecord=bill.loan_id?data.loans.find(r=>r.id===bill.loan_id):recurrence||bill;
     $('detail-actions').innerHTML+=FBTEnhancements.descriptionControl(bill.loan_id?'loan':recurrence?'recurrence':'bill',sharedRecord);
-    $('detail-actions').innerHTML+=FBTEnhancements.qrButton();
+    if(location.hash.split('?')[0]!=='#history')$('detail-actions').innerHTML+=FBTEnhancements.qrButton();
     $('detail-actions').innerHTML+=FBTSecurity.sharingControl(bill.loan_id?'loan':recurrence?'recurrence':'bill',sharedRecord);
     setConnection(connected);
   }
@@ -265,18 +282,19 @@
     $('loans-empty').hidden=records.length>0;
     updateSortHeadings('loan');
   }
-  function showLoanDetails(id) {
+  function showLoanDetails(id,preserve=false) {
+    activeDetail={kind:'loan',id};
     const loan=data.loans.find(loan=>loan.id===id);
     if(!loan) return;
     const bills=data.bills.filter(bill=>bill.loan_id===id);
-    $('detail-dialog').close();
+    if(!preserve)$('detail-dialog').close();
     $('detail-title').textContent=loan.title;
     $('detail-summary').textContent=`${currency(loan.total)} agreed total · ${currency(bills.reduce((sum,b)=>sum+Math.round(Number(b.balance)*100),0)/100)} unpaid · ${loan.installments} installments`;
     $('detail-recurrence').textContent='Monthly repayment schedule';
     $('detail-actions').innerHTML=FBTCorrections.controls('loan',loan.id)+FBTSecurity.sharingControl('loan',loan)+FBTEnhancements.descriptionControl('loan',loan)+FBTEnhancements.qrButton();
     $('detail-notes').textContent=`Current shared description: ${loan.description||'None added.'}\n\nSelect an installment to review its own notes, bill and payment evidence.`;
     $('detail-payments').innerHTML=bills.map(b=>`<div class="activity"><div><button class="bill-detail" data-id="${b.id}">${esc(b.title)}</button><p>${dateLabel(b.due_date)} · Primary payer: ${esc(b.responsible)}</p><p>${currency(b.amount)} original · ${currency(b.balance)} unpaid</p></div>${badge(b.status)}</div>`).join('');
-    $('detail-dialog').showModal();
+    if(!$('detail-dialog').open)$('detail-dialog').showModal();
   }
   function render() {
     if (!data) return;
@@ -289,20 +307,17 @@
     $('home-name').textContent = data.nas_name;
     $('last-synced').textContent = `Last updated ${stamp(data.synced_at)}`;
     const unpaid = data.bills.filter(b => Number(b.balance) > 0 && b.ordinary_visible!==false);
-    const overdue = unpaid.filter(b => b.status === 'overdue');
-    const weekEnd = new Date(data.today + 'T12:00:00'); weekEnd.setDate(weekEnd.getDate()+7);
-    const coming = unpaid.filter(b => b.due_date >= data.today && new Date(b.due_date + 'T12:00:00') <= weekEnd);
     const sum = bills => bills.reduce((total,b) => total + Math.round(Number(b.balance)*100),0)/100;
-    $('stats').innerHTML = [
-      ['Your total unpaid balance',currency(FBTFilters.personalTotals(data.bills,data.user.id,today()).personal),`<span class="personal-month">Due this month: ${currency(FBTFilters.personalTotals(data.bills,data.user.id,today()).month)}</span><span class="family-total">Shared family unpaid: ${currency(FBTFilters.personalTotals(data.bills,data.user.id,today()).family)}</span>`,''],
-      ['Due in the next 7 days',currency(sum(coming)),`${coming.length} upcoming payments`,''],
-      ['Overdue',currency(sum(overdue)),`${overdue.length} bills need a look`,'warm']
-    ].map(([label,value,detail,cls]) => `<article class="stat ${cls}"><p class="stat-label">${label}</p><div class="stat-value">${value}</div><p>${detail}</p></article>`).join('');
-    $('upcoming-list').innerHTML = FBTFilters.nextUnpaid(unpaid).slice(0,5).map(b => `<div class="bill-item"><span class="category-icon" aria-hidden="true">${b.loan_id ? '↗' : '▤'}</span><div class="bill-info"><strong>${esc(b.title)}</strong><p>${dateLabel(b.due_date)} · Primary payer: ${esc(b.responsible)}</p></div><div class="bill-amount"><strong>${currency(b.balance)}</strong><div>${badge(b.status)}</div></div></div>`).join('') || '<div class="empty"><h3>Nothing on the list just yet.</h3><p>Add your first bill, or enjoy being all caught up.</p></div>';
+    const scopes=[['personal','Your total unpaid balance'],['week','Due in the next 7 days'],['overdue','Overdue']];
+    $('stats').innerHTML=scopes.map(([scope,label])=>{
+      const items=FBTFilters.overviewBills(data.bills,data.user.id,today(),scope);
+      return `<article class="stat ${scope==='overdue'?'warm':''}"><button type="button" class="stat-open" data-breakdown="${scope}"><span class="stat-label">${label}</span><span class="stat-value">${currency(sum(items))}</span><span>${items.length} unpaid bills · View breakdown</span></button>${scope==='personal'?`<button type="button" class="text-button personal-month" data-breakdown="month">Due this month: ${currency(FBTFilters.personalTotals(data.bills,data.user.id,today()).month)}</button><button type="button" class="text-button family-total" data-breakdown="family">Shared family unpaid: ${currency(FBTFilters.personalTotals(data.bills,data.user.id,today()).family)}</button>`:''}</article>`;
+    }).join('');
+    $('upcoming-list').innerHTML = FBTFilters.nextUnpaid(unpaid).slice(0,5).map(b => `<button type="button" class="bill-item bill-detail overview-bill" data-id="${b.id}"><span class="category-icon" aria-hidden="true">${b.loan_id ? '↗' : '▤'}</span><span class="bill-info"><strong>${esc(b.title)}</strong><span>${dateLabel(b.due_date)} · Primary payer: ${esc(b.responsible)}</span></span><span class="bill-amount"><strong>${currency(b.balance)}</strong>${badge(b.status)}</span></button>`).join('') || '<div class="empty"><h3>Nothing on the list just yet.</h3><p>Add your first bill, or enjoy being all caught up.</p></div>';
     const activity = data.bills.flatMap(b => b.payments.map(p => ({...p, title:b.title}))).sort((a,b) => b.paid_date.localeCompare(a.paid_date)).slice(0,4);
     $('activity-list').innerHTML = activity.map(p => `<div class="activity"><div><strong>${esc(p.title)}</strong><p>Recorded by ${esc(p.recorded_by)} · ${dateLabel(p.paid_date)}</p></div><strong>${currency(p.amount)}</strong></div>`).join('') || '<p class="small muted">Payments you can access will appear here.</p>';
-    document.querySelectorAll('select.members').forEach(select => { const previous = select.value; select.innerHTML = data.members.map(member => `<option value="${member.id}">${esc(member.username)}</option>`).join(''); select.value = previous || data.user.id; });
-    for (const name of ['family_name','nas_name','server_url']) $('server-form').elements[name].value = data[name] || '';
+    document.querySelectorAll('select.members').forEach(select => { if(hasDraft())return; const previous = select.value; select.innerHTML = data.members.map(member => `<option value="${member.id}">${esc(member.username)}</option>`).join(''); select.value = previous || data.user.id; });
+    if(!drafts.has($('server-form')))for (const name of ['family_name','nas_name','server_url']) $('server-form').elements[name].value = data[name] || '';
     $('server-form').querySelectorAll('input,button').forEach(input => input.disabled = !data.user.admin || !connected || pendingRefresh || !!data.emergency);
     $('server-form').hidden = !data.user.admin;
     $('shared-server').hidden = data.user.admin;
@@ -314,18 +329,24 @@
     $('admin-link').hidden = !data.user.admin;
     $('audit-nav').hidden = !data.user.admin;
     $('offline-setting').textContent = offlineEnabled ? `Enabled on this device. Saved copies expire after seven days. Last fetched ${stamp(data.synced_at)}.` : 'Offline viewing is off. Enable it on a trusted device while connected.';
-    renderHistoryMembers(); route();
+    renderHistoryMembers(); route(true);
+    if($('breakdown-dialog').open)renderBreakdown();
+    if($('detail-dialog').open&&activeDetail){if(activeDetail.kind==='loan')showLoanDetails(activeDetail.id,true);else showBillDetails(activeDetail.id,true);}
     document.querySelectorAll('[data-online]').forEach(button=>button.disabled=!connected||pendingRefresh||!!data.emergency);
   }
-  function route() {
-    const name = ['overview','bills','loans','history','system','setup','audit'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
+  function route(preserve=false) {
+    const target=location.hash.slice(1).split('?')[0];
+    const name = ['overview','bills','loans','history','system','setup','audit'].includes(target) ? target : 'overview';
     document.querySelectorAll('.page').forEach(section => section.hidden = !data || section.id !== name);
     document.querySelectorAll('[data-nav]').forEach(link => { link.classList.toggle('active',link.dataset.nav === name); if(link.dataset.nav === name) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current'); });
-    if(name==='bills')renderBills();
-    if(name==='loans')renderLoans();
+    if(name==='bills')renderBills(preserve===true);
+    if(name==='loans')renderLoans(preserve===true);
     if(name==='history')renderHistory();
     if (name === 'system' && connected && !pendingRefresh) health();
     if (name === 'audit') loadAudit();
+    if(name==='history'&&$('detail-dialog').open&&activeDetail?.kind==='bill')showDetailActions(data.bills.find(b=>b.id===activeDetail.id));
+    const params=new URLSearchParams(location.hash.split('?')[1]||'');
+    if(data&&params.has('bill')&&deepLinkHandled!==location.hash){deepLinkHandled=location.hash;showBillDetails(Number(params.get('bill')));if(params.get('edit')==='1')document.querySelector('#detail-actions .financial-correction[data-action=edit]')?.click();}
   }
   let auditFilterTimer;
   async function loadAudit() {
@@ -389,20 +410,23 @@
     try { const result = await api('/api/status/'); $('status-checked').textContent = `Last checked ${stamp(result.checked_at)}`; $('health-cards').innerHTML = result.checks.map(check => `<article class="card health-card"><div class="card-heading"><h2>${esc(check.name)}</h2>${badge(check.state)}</div><p>${esc(check.detail)}</p></article>`).join(''); }
     catch (exception) { error(exception.message); $('status-checked').textContent = 'The latest status check did not complete.'; $('health-cards').innerHTML = '<article class="card"><h2>Status unavailable</h2><p class="muted">Previous component results are no longer shown. Check your home connection and try again.</p></article>'; }
   }
-  async function probe() {
-    if (checking || signingOut || !data) return;
-    checking = true;
-    try {
-      const response = await fetchTimed('/api/reachable/');
-      if (response.status === 401) { await expired(); return; }
-      if (!response.ok) throw new Error();
-      const result = await response.json();
-      if(signingOut) return;
-      if (result.user_id !== data.user.id) { await purge(); location.reload(); return; }
-      if (!connected || result.settings_version !== data.settings_version) { pendingRefresh = true; setConnection(true); $('notice-title').textContent = 'Updates are available from your family server.'; $('notice-copy').textContent = 'Update this view to receive the latest shared settings and bills before making changes.'; }
-    } catch (_) { setConnection(false); }
-    finally { checking = false; }
+  function showDisconnected(){
+    $('loading').hidden=false;
+    $('loading').innerHTML='<h2>Not connected to your home server</h2><p>Your home server is out of reach. Connect to home Wi-Fi or check the NAS and your DNS settings.</p><p>No eligible saved bills are available. Enable offline viewing while connected to save a read-only copy for up to seven days.</p><button type="button" class="button primary retry-home">Retry connection</button>';
   }
+  function scheduleProbe(){clearTimeout(monitorTimer);if(!document.hidden&&!signingOut)monitorTimer=setTimeout(probe,Math.min(120000,30000*2**Math.min(failures,2)));}
+  async function probe() {
+    if(checking||signingOut)return;
+    checking=true;clearTimeout(monitorTimer);
+    if(!connected){reconnecting=true;setConnection(false);}
+    try {
+      if(data?.emergency){await loadEmergency();return;}
+      await loadSnapshot(false,true);
+      failures=connected?0:failures+1;
+    } catch(_){failures++;setConnection(false);}
+    finally {checking=false;reconnecting=false;if(!connected)setConnection(false);scheduleProbe();}
+  }
+  document.addEventListener('click',event=>{if(event.target.closest('.retry-home'))probe();});
   function openDialog(id) {
     if (!connected || pendingRefresh || data?.emergency) { toast('Connect to home and update your bills first.'); return; }
     const dialog = $(id); dialog.querySelector('.dialog-error').hidden = true; dialog.showModal();
@@ -442,15 +466,15 @@
       try {
         if(!connected || pendingRefresh) throw new Error('Reconnect and refresh before reviewing changes.');
         const value = transform(Object.fromEntries(new FormData(form)));
-        if(formId === 'payment-form') value.expected_version = data.bills.find(b=>b.id===Number(value.bill_id)).version;
-        if(formId === 'server-form') value.expected_version = data.settings_version;
+        if(formId === 'payment-form') value.expected_version = form.dataset.recordVersion;
+        if(formId === 'server-form') value.expected_version = form.dataset.recordVersion || data.settings_version;
         if(['bill-form','loan-form'].includes(formId)) value.request_key = form.dataset.requestKey ||= crypto.randomUUID();
         const draft = JSON.stringify(Object.fromEntries(new FormData(form)));
         if(!await FBTReview(formReview(form,value))) return;
         if(['bill-form','loan-form'].includes(formId)&&value.visibility==='family')value.sharing_confirmed=true;
         if(draft !== JSON.stringify(Object.fromEntries(new FormData(form)))) throw new Error('The draft changed. Review again.');
         await api(typeof endpoint === 'function' ? endpoint(value) : endpoint, {method:'POST', body:JSON.stringify(value)});
-        form.closest('dialog')?.close(); form.reset(); await loadSnapshot(); toast(['bill-form','loan-form'].includes(formId)&&value.visibility==='private'?'Saved privately for your account.':'Saved for your family.');
+        form.closest('dialog')?.close(); form.reset(); delete form.dataset.recordVersion; await loadSnapshot(); toast(['bill-form','loan-form'].includes(formId)&&value.visibility==='private'?'Saved privately for your account.':'Saved for your family.');
       } catch (exception) { if(message) { message.textContent = exception.message; message.hidden = false; } else error(exception.message); }
       finally { delete form.dataset.busy; button.disabled = !connected || pendingRefresh; }
     });
@@ -494,24 +518,43 @@
     const auditGroup = event.target.closest('.audit-transaction');
     if (auditGroup) { auditTransaction = auditGroup.dataset.reference; auditPageNumber = 1; loadAudit(); }
     const detail = event.target.closest('.bill-detail');
-    if (detail) {
-      const bill = data.bills.find(b => b.id === Number(detail.dataset.id));
-      $('detail-dialog').close();
+    if (detail) showBillDetails(Number(detail.dataset.id));
+    const summary=event.target.closest('[data-breakdown]');if(summary){breakdownScope=summary.dataset.breakdown;breakdownPage=0;renderBreakdown();$('breakdown-dialog').showModal();}
+    const payment = event.target.closest('.pay-bill');
+    if (payment) {
+      const bill = data.bills.find(b => b.id === Number(payment.dataset.id)), form = $('payment-form');
+      form.reset(); form.dataset.recordVersion=bill.version; form.elements.bill_id.value = bill.id; form.elements.amount.value = bill.balance; form.elements.amount.max = bill.balance; form.elements.paid_date.value = today(); form.elements.paid_date.max = today(); form.elements.request_key.value = crypto.randomUUID(); $('payment-title').textContent = `${bill.title} · ${currency(bill.balance)} unpaid`; openDialog('payment-dialog');
+    }
+    const loan = event.target.closest('.loan-view'); if (loan) showLoanDetails(Number(loan.dataset.loan));
+  });
+  function showBillDetails(id,preserve=false){
+      const bill = data?.bills.find(b => b.id === id);
+      if(!bill){$('detail-dialog').close();return;}
+      activeDetail={kind:'bill',id};
+      if(!preserve)$('detail-dialog').close();
       $('detail-title').textContent = bill.title;
       const parentLoan=data.loans.find(loan=>loan.id===bill.loan_id);
       $('detail-notes').textContent = FBTEnhancements.notesText(bill,parentLoan);
       $('detail-summary').textContent = `${bill.bill_type==='one-time'?'One-time bill':bill.loan_id?'Loan':'Utilities'} · ${bill.visibility||'family'} · ${currency(bill.amount)} original · ${currency(bill.balance)} unpaid · Due ${dateLabel(bill.due_date)} · Primary payer: ${bill.responsible}`;
       $('detail-payments').innerHTML = bill.payments.map(p => `<div class="activity"><div><strong>${currency(p.amount)}</strong><p>${dateLabel(p.paid_date)} · Recorded by ${esc(p.recorded_by)}</p>${FBTCorrections.controls('payment',p.id)}${FBTEnhancements.evidenceControls(p,bill)}</div></div>`).join('') || '<p class="small muted">No payments recorded yet.</p>';
       showDetailActions(bill);
-      $('detail-dialog').showModal();
-    }
-    const payment = event.target.closest('.pay-bill');
-    if (payment) {
-      const bill = data.bills.find(b => b.id === Number(payment.dataset.id)), form = $('payment-form');
-      form.reset(); form.elements.bill_id.value = bill.id; form.elements.amount.value = bill.balance; form.elements.amount.max = bill.balance; form.elements.paid_date.value = today(); form.elements.paid_date.max = today(); form.elements.request_key.value = crypto.randomUUID(); $('payment-title').textContent = `${bill.title} · ${currency(bill.balance)} unpaid`; openDialog('payment-dialog');
-    }
-    const loan = event.target.closest('.loan-view'); if (loan) showLoanDetails(Number(loan.dataset.loan));
-  });
+      if(!$('detail-dialog').open)$('detail-dialog').showModal();
+  }
+  function renderBreakdown(){
+    if(!data)return;
+    const labels={personal:'Your total unpaid balance',month:'Your bills due this month',family:'Shared family unpaid',week:'Due in the next 7 days',overdue:'Overdue'};
+    const items=FBTFilters.overviewBills(data.bills,data.user.id,today(),breakdownScope);
+    breakdownPage=Math.min(breakdownPage,Math.max(0,Math.ceil(items.length/25)-1));
+    $('breakdown-title').textContent=labels[breakdownScope]||'Bill breakdown';
+    $('breakdown-summary').textContent=`${items.length} bills · ${currency(items.reduce((n,b)=>n+Math.round(Number(b.balance)*100),0)/100)} unpaid · ${connected?'Current records':'Read-only saved records'} · Updated ${stamp(data.synced_at)}`;
+    $('breakdown-rows').innerHTML=items.slice(breakdownPage*25,(breakdownPage+1)*25).map(row).join('');
+    $('breakdown-empty').hidden=items.length>0;
+    $('breakdown-page').textContent=`Page ${breakdownPage+1} of ${Math.max(1,Math.ceil(items.length/25))}`;
+    $('breakdown-previous').disabled=breakdownPage===0;$('breakdown-next').disabled=(breakdownPage+1)*25>=items.length;
+  }
+  let breakdownPage=0;
+  $('breakdown-previous').addEventListener('click',()=>{breakdownPage=Math.max(0,breakdownPage-1);renderBreakdown();});
+  $('breakdown-next').addEventListener('click',()=>{breakdownPage++;renderBreakdown();});
   submitForm('bill-form', '/api/bills/', value => ({...value,repeat_monthly: $('bill-form').elements.repeat_monthly.checked}));
   submitForm('loan-form', '/api/loans/');
   submitForm('payment-form', value => `/api/bills/${value.bill_id}/payments/`);
@@ -595,18 +638,28 @@
     catch(exception) { status.textContent = exception.message; error(exception.message); }
     finally { button.disabled = !connected || pendingRefresh; }
   });
-  window.addEventListener('hashchange',route);
+  window.addEventListener('hashchange',()=>route());
+  window.addEventListener('focus',probe);
+  document.addEventListener('visibilitychange',()=>{clearTimeout(monitorTimer);if(!document.hidden)probe();});
+  window.addEventListener('pagehide',()=>clearTimeout(monitorTimer));
+  window.addEventListener('pageshow',event=>{if(event.persisted)probe();});
   window.addEventListener('online',probe);
-  window.addEventListener('offline',() => setConnection(false));
+  window.addEventListener('offline',() => {snapshotGeneration++;reconnecting=false;setConnection(false);scheduleProbe();});
   window.addEventListener('storage',event => { if(event.key === 'fbt-cleared') { signingOut = true; data = null; document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close()); document.querySelectorAll('.page').forEach(page=>page.hidden=true); location.reload(); } });
+  let workerRegistration;
+  function updateVersionNotice(){$('version-notice').hidden=!workerRegistration?.waiting||hasDraft();}
+  new MutationObserver(updateVersionNotice).observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
+  $('apply-version').addEventListener('click',()=>{if(hasDraft()||!workerRegistration?.waiting)return;workerRegistration.waiting.postMessage({type:'ACTIVATE_WHEN_READY'});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!hasDraft())location.reload();},{once:true});});
+  document.addEventListener('change',event=>{if(event.target.form=== $('server-form'))$('server-form').dataset.recordVersion ||= data?.settings_version;});
   async function init() {
-    if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => error('Offline installation is unavailable. Online viewing still works.'));
+    if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('/sw.js').then(reg=>{workerRegistration=reg;updateVersionNotice();reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('statechange',updateVersionNotice));}).catch(() => error('Offline installation is unavailable. Online viewing still works.'));
     if(localStorage.getItem('fbt-logout-pending')) {
       try { const response = await fetchTimed('/logout/',{method:'POST',headers:{'X-CSRFToken':csrf()}}); if(!response.ok) throw new Error(); localStorage.removeItem('fbt-logout-pending'); location.replace('/login/'); }
       catch(_) { $('loading').innerHTML = '<h2>Sign-out is waiting for home.</h2><p>Reconnect and reload to end your server session. No saved bills are available on this device.</p>'; }
       return;
     }
-    await loadSnapshot(true); setInterval(probe,30000); setInterval(()=>{if(data){const totals=FBTFilters.personalTotals(data.bills,data.user.id,today());const card=$('stats').firstElementChild;if(card){card.querySelector('.stat-value').textContent=currency(totals.personal);card.querySelector('.personal-month').textContent=`Due this month: ${currency(totals.month)}`;card.querySelector('.family-total').textContent=`Shared family unpaid: ${currency(totals.family)}`;}}},60000);
+    await loadSnapshot(true);scheduleProbe();
+
   }
   init();
 })();

@@ -24,7 +24,7 @@
       const unpaid = installments.filter(b => Number(b.balance)>0).sort((a,b)=>a.due_date.localeCompare(b.due_date) || a.id-b.id);
       const balance = installments.reduce((total,b)=>total+Math.round(Number(b.balance)*100),0)/100;
       const status=balance<=0?'paid':unpaid.some(b=>b.status==='overdue')?'overdue':balance<Number(loan.total)?'partial':'upcoming';
-      return {...loan, amount:loan.total, balance, due_date:unpaid[0]?.due_date || null, status, paidCount:installments.filter(b=>Number(b.balance)<=0).length, responsible:[...new Set(installments.map(b=>b.responsible))].join(', ')};
+      return {...loan, amount:loan.total, balance, due_date:unpaid[0]?.due_date || null, status, paidCount:installments.filter(b=>Number(b.balance)<=0).length, responsible:[...new Set(unpaid.map(b=>b.responsible))].join(', ') || 'Fully repaid · see assignment history'};
     });
   }
   function identityKey(id,name) { return id == null ? `name:${name}` : String(id); }
@@ -71,7 +71,13 @@
     const mine=eligible.filter(b=>b.responsible_id===userId);
     return {personal:sum(mine),month:sum(mine.filter(b=>b.due_date.slice(0,7)===day.slice(0,7))),family:sum(eligible.filter(b=>(b.visibility||'family')==='family')),count:mine.length};
   }
-  const api = {nextUnpaid, personalTotals, filterRecords, loanSummaries, sortRecords, paidHistory, identityKey, loanSchedule, STATUS_RANK};
+  function overviewBills(bills,userId,day,scope){
+    const eligible=bills.filter(b=>!b.removed&&b.ordinary_visible!==false&&Number(b.balance)>0);
+    const end=new Date(day+'T12:00:00Z');end.setUTCDate(end.getUTCDate()+7);
+    const last=end.toISOString().slice(0,10);
+    return sortRecords(eligible.filter(b=>scope==='personal'?b.responsible_id===userId:scope==='month'?b.responsible_id===userId&&b.due_date.slice(0,7)===day.slice(0,7):scope==='family'?(b.visibility||'family')==='family':scope==='week'?b.due_date>=day&&b.due_date<=last:scope==='overdue'?b.due_date<day:false));
+  }
+  const api = {overviewBills, nextUnpaid, personalTotals, filterRecords, loanSummaries, sortRecords, paidHistory, identityKey, loanSchedule, STATUS_RANK};
   if(typeof module !== 'undefined') module.exports = api;
   else root.FBTFilters = api;
 })(typeof window !== 'undefined' ? window : globalThis);

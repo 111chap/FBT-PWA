@@ -392,6 +392,12 @@ def reassign_payer(request, bill_id):
                 raise ValidationError('This schedule is no longer active.')
             recurrence.responsible = payer
             recurrence.save(update_fields=['responsible'])
+            # Already materialized future unpaid occurrences must follow the
+            # schedule too. Settled occurrences and their payment history stay put.
+            for occurrence in Bill.objects.select_for_update().filter(recurrence=recurrence,removed=False,due_date__gte=bill.due_date).exclude(pk=bill.pk).order_by('pk'):
+                if occurrence.balance > 0:
+                    occurrence.responsible=payer
+                    occurrence.save(update_fields=['responsible'])
         bill.responsible = payer
         bill.save(update_fields=['responsible'])
     return JsonResponse({'ok': True})
