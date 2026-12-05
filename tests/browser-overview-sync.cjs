@@ -37,7 +37,8 @@ const base=process.argv[2];
   await page.waitForFunction(()=>document.querySelector('#upcoming-list').textContent.includes('Newest committed result'));releaseFirst();await page.waitForTimeout(250);assert.match(await page.locator('#upcoming-list').innerText(),/Newest committed result/);await page.unroute('**/api/snapshot/');
   // No saved data: the installed public shell still launches, without a browser error.
   await page.evaluate(async()=>{await navigator.serviceWorker.ready;});await page.waitForFunction(()=>!!navigator.serviceWorker.controller);await context.setOffline(true);await page.goto(base+'/app/');await page.getByRole('heading',{name:'Not connected to your home server'}).waitFor({timeout:15000});assert.equal(await page.locator('.page:visible').count(),0);
-  await context.setOffline(false);await page.locator('.retry-home').click();await page.locator('#overview').waitFor({state:'visible'});
+  await page.locator('.retry-home').click();await page.waitForTimeout(250);assert(await page.locator('#loading').isVisible());
+  await context.setOffline(false);await page.locator('#overview').waitFor({state:'visible'});
   // Opt-in saved data remains readable, with all financial/image actions disabled.
   await page.goto(base+'/app/#setup');await page.locator('#enable-offline').click();await page.waitForFunction(()=>localStorage.getItem('fbt-offline-enabled')==='yes');await context.setOffline(true);await page.goto(base+'/app/');await page.locator('#overview').waitFor({state:'visible',timeout:15000});assert.match(await page.locator('#connection-badge').innerText(),/Not connected/);
   await page.locator('[data-breakdown=personal]').click();await page.locator('#breakdown-rows .bill-detail').first().click();assert.equal(await page.locator('#detail-actions [data-online]:enabled').count(),0);
