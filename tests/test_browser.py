@@ -16,6 +16,19 @@ import uuid
 @skipUnless(os.getenv('FBT_BROWSER_TESTS') == '1', 'Set FBT_BROWSER_TESTS=1 to run real-browser checks.')
 @override_settings(SECURE_SSL_REDIRECT=False, SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False, ALLOWED_HOSTS=['localhost','127.0.0.1','testserver'])
 class BrowserWorkflowTests(StaticLiveServerTestCase):
+    def test_overview_sync_admin_and_offline_launch(self):
+        from datetime import timedelta
+        admin=get_user_model().objects.create_superuser('qa-admin',password='Fictional-QA-passphrase-123!')
+        other=get_user_model().objects.create_user('qa-member')
+        day=timezone.localdate()
+        loan=Loan.objects.create(title='Overview loan',total='30',installments=2,created_by=admin)
+        for title,amount,due,parent,paid in [('Overview water','100',day,None,False),('Loan first','10',day+timedelta(days=1),loan,False),('Loan later','20',day+timedelta(days=30),loan,False),('Overview paid','40',day,None,True)]:
+            bill=Bill.objects.create(title=title,amount=amount,due_date=due,loan=parent,responsible=admin,created_by=admin)
+            if paid:Payment.objects.create(receipt_required=False,bill=bill,amount=amount,paid_date=day,recorded_by=other,request_key=uuid.uuid4())
+        Bill.objects.create(title='Other private debt',amount='999',due_date=day,visibility='private',owner=other,responsible=other,created_by=other)
+        result=subprocess.run([shutil.which('node'),str(settings.BASE_DIR/'tests/browser-overview-sync.cjs'),self.live_server_url],cwd=settings.BASE_DIR,text=True,encoding='utf-8',capture_output=True,timeout=180)
+        self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
+
     def test_remaining_notes_receipts_qr_and_totals(self):
         get_user_model().objects.create_superuser('qa-admin',password='Fictional-QA-passphrase-123!')
         result=subprocess.run([shutil.which('node'),str(settings.BASE_DIR/'tests/browser-remaining-features.cjs'),self.live_server_url],cwd=settings.BASE_DIR,text=True,encoding='utf-8',capture_output=True,timeout=180)
