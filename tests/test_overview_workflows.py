@@ -61,5 +61,6 @@ class OverviewWorkflowTests(TestCase):
         self.first.refresh_from_db();self.assertEqual(self.first.title,'Internet March')
         private=Bill.objects.create(title='Private',amount='10',due_date=date(2028,1,1),owner=self.a,visibility='private',responsible=self.a,created_by=self.a)
         self.assertEqual(self.client.get(f'/admin/tracker/bill/{private.pk}/change/').status_code,404)
+        self.assertEqual(self.client.get('/admin/tracker/bill/invalid/change/').status_code,404)
         self.client.force_login(self.a)
         self.assertEqual(self.client.get(path).status_code,302)

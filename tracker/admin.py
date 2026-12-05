@@ -31,7 +31,7 @@ class BillAdmin(ReadOnlyAdmin):
     def change_view(self, request, object_id, form_url='', extra_context=None):
         if request.method != 'GET':
             return HttpResponse('Use the reviewed bill editor to save changes.', status=405)
-        obj=self.get_queryset(request).filter(pk=object_id).first()
+        obj=self.get_object(request,object_id)
         if not request.user.is_superuser or not obj or obj.removed:
             raise Http404
         return HttpResponseRedirect(f'/app/#bills?bill={obj.pk}&edit=1')

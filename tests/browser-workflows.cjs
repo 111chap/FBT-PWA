@@ -68,10 +68,9 @@ async function main() {
     await page.locator('#server-form [name=nas_name]').fill('QA Shared NAS');
     await page.locator('#server-form .primary').click(); await page.locator('.review-dialog .primary').click();
     await page.waitForFunction(()=>document.querySelector('#home-name').textContent==='QA Shared NAS');
-    // Probe runs every thirty seconds; all members must be notified before editing.
-    await member.locator('#refresh-snapshot').waitFor({state:'visible',timeout:40000});
-    await member.locator('#refresh-snapshot').click();
-    await member.waitForFunction(()=>document.querySelector('#shared-server-values').textContent.includes('QA Shared NAS'));
+    // Record/settings changes synchronize automatically without a reload prompt.
+    await member.waitForFunction(()=>document.querySelector('#shared-server-values').textContent.includes('QA Shared NAS'),null,{timeout:40000});
+    assert.equal(await member.locator('#refresh-snapshot').isVisible(),false);
     assert.match(await member.locator('#shared-server-values').innerText(),/QA Shared NAS/);
     await member.locator('#enable-offline').click();
     await member.waitForFunction(()=>localStorage.getItem('fbt-offline-enabled')==='yes');
