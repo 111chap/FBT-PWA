@@ -18,6 +18,9 @@ settings.env
 *.sql
 *.log
 
+# Private local Obsidian documentation and vault settings
+/obsidian/
+
 # Python and frontend build artifacts
 __pycache__/
 *.py[cod]
