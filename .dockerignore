@@ -16,6 +16,7 @@ secrets
 *.zip
 tmp
 output
+obsidian
 staticfiles
 __pycache__
 *.sqlite3
