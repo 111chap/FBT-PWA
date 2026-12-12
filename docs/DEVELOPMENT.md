@@ -32,7 +32,7 @@ export FBT_SETUP_TOKEN=choose-a-long-local-development-setup-code
 
 ## Optional fictional demo
 
-On a new local SQLite database, set `FBT_DEMO_PASSWORD` to a development-only password of at least 12 characters, then run:
+On a new local SQLite database, set `FBT_DEMO_PASSWORD` to a nonempty development-only password of up to 256 characters, then run:
 
 ```sh
 python manage.py seed_demo

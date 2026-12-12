@@ -14,8 +14,8 @@ class Command(BaseCommand):
         if not settings.DEBUG or settings.DATABASES['default']['ENGINE'] != 'django.db.backends.sqlite3':
             raise CommandError('Demo data is available only in local SQLite development mode.')
         password = os.getenv('FBT_DEMO_PASSWORD')
-        if not password or len(password) < 12:
-            raise CommandError('Set FBT_DEMO_PASSWORD to a development-only password of at least 12 characters.')
+        if not password or not password.strip() or len(password) > 256:
+            raise CommandError('Set FBT_DEMO_PASSWORD to a nonempty development-only password of up to 256 characters.')
         User = get_user_model()
         if User.objects.exclude(username__in=['demo', 'sam']).exists():
             raise CommandError('Refusing to mix demo data with existing family accounts.')

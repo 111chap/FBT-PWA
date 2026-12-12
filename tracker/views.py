@@ -121,7 +121,8 @@ def login_view(request):
         if throttled(key):
             error, status_code = 'Too many attempts. Please wait 15 minutes before trying again.', 429
         else:
-            user = authenticate(request, username=username, password=request.POST.get('password', ''))
+            password = request.POST.get('password', '')
+            user = authenticate(request, username=username, password=password) if password else None
             if user is not None:
                 LoginFailure.objects.filter(key=key).delete()
                 login(request, user)

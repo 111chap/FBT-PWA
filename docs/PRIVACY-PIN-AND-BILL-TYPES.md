@@ -1,4 +1,6 @@
-# Private bills, PIN login, and one-time bills
+# Private bills and one-time bills
+
+PIN sign-in was retired by issue #47. See [password-only upgrade notes](PASSWORD-ONLY-UPGRADE.md) for the current credential policy and migration 0008.
 
 This release implements issues #28, #30, and #27. It requires migration
 `0006_privacy_pin_bill_types` before starting the updated web and worker containers.
@@ -62,7 +64,7 @@ while offline. Sign out on shared devices and use the phone's screen lock.
 In **Setup & devices → Emergency visibility**, an administrator supplies their
 current password, a reason, and confirmation. Access lasts **10 minutes**, applies
 only to that browser session, and shows a visible read-only banner with an exit button.
-PIN authentication cannot replace this password check. All business writes are
+This requires password re-authentication. All business writes are
 blocked while this mode is active. Ordinary APIs and Django admin continue to use
 normal visibility; the separate emergency reader returns private records only while
 the grant is active. Reloading the app returns to the normal view.
@@ -75,42 +77,18 @@ same transaction as the access metadata. The worker records expired idle grants.
 Owners can review their access history under Setup & devices; administrators can
 review access logs. No emergency export/download endpoint is provided.
 
-## PIN sign-in
+## Password sign-in (PIN retired)
 
-PINs are disabled by default. Sign in with a password, then open **Setup & devices →
-Manage PIN & trusted devices**. Supply the current password, choose a non-obvious
-6–8 digit PIN, enter it twice, and confirm. That device is enrolled for **30 days**.
-Sign out, then use the PIN link on the login page. Other devices require password
-login and explicit enrollment. Only one account is enrolled per browser profile;
-enrolling another account revokes the browser's earlier credential.
+The current application supports password sign-in only. PIN enrollment, reset,
+revocation controls, and PIN authentication are removed. Previously enrolled
+PIN cookies cannot authenticate; old routes return a retirement message.
+Migration 0008 clears PIN hashes and revokes PIN devices while preserving account
+passwords and history. The PIN tables remain for historical metadata and audit
+references. They are no longer an authentication mechanism.
 
-PINs use Django's salted slow password hasher. Devices use a random 256-bit credential
-in a Secure, HttpOnly, SameSite=Strict cookie; only an HMAC verifier is stored. Neither
-PIN hashes nor device credential values appear in audit records or snapshots.
-Five wrong PIN guesses trigger a 15-minute account cooldown, doubling on subsequent
-blocks up to four hours. Account locks serialize concurrent attempts across devices
-and IP addresses; counters survive restarts. A separate 60-attempt/15-minute network
-limit affects PIN attempts only. Password login remains available during PIN cooldowns.
-Password re-authentication for settings/emergency actions is also limited to five
-failures per account per 15 minutes.
-
-Changing/resetting the PIN revokes all PIN devices and enrolls the current device.
-Disable revokes all devices and removes the PIN hash. **Revoke all trusted devices**
-keeps the PIN but requires password enrollment on every device again. Password changes
-invalidate all previously enrolled device credentials. Administrators cannot read a PIN;
-their existing password-reset workflow invalidates enrolled devices, after which the
-account owner can sign in and reset/disable the PIN. PIN changes/revocation do not revoke
-already authenticated sessions; changing the account password invalidates those sessions.
-Disabled/deleted accounts cannot use PIN sign-in. Successful sign-in rotates the session.
-
-A short PIN is easier to guess than a strong password. Device enrollment and throttling
-reduce that risk; they do not eliminate it. PIN login requires the live NAS and trusted
-HTTPS. It neither unlocks nor encrypts offline copies. Failed PIN and re-authentication
-outcomes intentionally use HTTP 200 with an error message so failure counters and their
-audit events commit; rejected financial writes still roll back with their audit context.
-
-The design follows [Django authentication](https://docs.djangoproject.com/en/5.2/topics/auth/default/)
-and [OWASP authentication guidance](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
+Emergency access still requires the current password, reason, and confirmation.
+Password re-authentication is limited to five failures per account per 15 minutes.
+See [the upgrade guide](PASSWORD-ONLY-UPGRADE.md) before deploying or rolling back.
 
 ## One-time bills and validation
 
@@ -121,8 +99,8 @@ in lists, details, history, filters, and CSV exports.
 
 Tests include PostgreSQL migration preservation and downgrade refusal, database constraints,
 cross-account API/admin/export/audit denial, parent/child privacy, emergency expiry and
-session isolation, reminders, PIN storage/limits/revocation/CSRF/session rotation, concurrent
-guessing, atomic rollback, one-time partial payments, offline emergency rejection, and mobile
+session isolation, reminders, retired PIN endpoints, password policy/CSRF/session protection, concurrent
+stale requests, atomic rollback, one-time partial payments, offline emergency rejection, and mobile
 browser flows. Passing checks is evidence for the tested behaviors, not a guarantee that
 the app or household network has no vulnerabilities. Physical-device push delivery and
 the household's backup restoration remain deployment checks.

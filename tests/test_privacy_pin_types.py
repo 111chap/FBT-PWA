@@ -4,7 +4,6 @@ import uuid
 from datetime import timedelta
 from unittest.mock import patch
 from django.contrib.auth import get_user_model
-from django.contrib.auth.hashers import check_password
 from django.db import transaction
 from django.test import TestCase, Client, override_settings
 from django.utils import timezone
@@ -16,7 +15,6 @@ from tracker.audit import audit_transaction, trigger_status
 
 
 PASSWORD = 'Fictional-strong-test-password-42!'
-PIN = '839274'
 
 
 @override_settings(SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=['testserver', 'localhost'])
@@ -37,9 +35,6 @@ class PrivacyPinTests(TestCase):
         from tracker.privacy import visible
         asset=receipt(bill,get_user_model().objects.get(pk=self.client.session['_auth_user_id'])) if visible(Bill,get_user_model().objects.get(pk=self.client.session['_auth_user_id'])).filter(pk=bill.pk).exists() else None
         return self.post(f'/api/bills/{bill.pk}/payments/', {'receipt_id':str(asset.pk) if asset else '', 'amount':'10', 'paid_date':timezone.localdate().isoformat(), 'request_key':str(uuid.uuid4())})
-
-    def enable_pin(self):
-        return self.post('/api/security/pin/', {'action':'enable', 'pin':PIN, 'pin_confirmation':PIN, 'password':PASSWORD, 'confirmed':True}, secure=True)
 
     def test_normal_member_and_admin_cannot_read_private_snapshots_exports_audits_or_ids(self):
         for user in (self.member, self.admin):
@@ -146,67 +141,6 @@ class PrivacyPinTests(TestCase):
         self.assertEqual(sum(call.args[0].user_id==self.owner.pk for call in send.call_args_list),2)
         self.assertTrue(all('Private fictional' not in str(call) for call in send.call_args_list))
 
-    def test_pin_is_opt_in_hashed_secure_cookie_and_password_unchanged(self):
-        self.assertFalse(PinCredential.objects.exists())
-        password_hash=self.owner.password
-        response=self.enable_pin();self.assertEqual(response.status_code,200,response.content);self.assertTrue(response.json()['ok'])
-        credential=PinCredential.objects.get(user=self.owner)
-        self.assertNotEqual(credential.pin_hash,PIN);self.assertTrue(check_password(PIN,credential.pin_hash))
-        self.owner.refresh_from_db();self.assertEqual(password_hash,self.owner.password)
-        cookie=response.cookies['fbt_pin_device']
-        self.assertTrue(cookie['secure']);self.assertTrue(cookie['httponly']);self.assertEqual(cookie['samesite'],'Strict')
-        self.assertNotEqual(PinDevice.objects.get().verifier,cookie.value)
-        self.assertNotIn(PIN,json.dumps(list(AuditEvent.objects.values('before','after','label'))))
-        self.assertNotIn(credential.pin_hash,str(list(AuditEvent.objects.values())))
-
-    def test_pin_login_requires_device_and_rotates_session(self):
-        response=self.client.post('/login/pin/',{'pin':PIN},secure=True)
-        self.assertEqual(response.status_code,200)
-        self.enable_pin()
-        self.post('/logout/',{})
-        session_before=self.client.session.session_key
-        response=self.client.post('/login/pin/',{'pin':PIN},secure=True)
-        self.assertEqual(response.status_code,302,response.content)
-        self.assertNotEqual(self.client.session.session_key,session_before)
-        self.assertEqual(int(self.client.session['_auth_user_id']),self.owner.pk)
-        stranger=Client();self.assertEqual(stranger.post('/login/pin/',{'pin':PIN},secure=True).status_code,200)
-        self.assertNotIn('_auth_user_id',stranger.session)
-
-    def test_pin_failed_attempts_commit_and_cannot_bypass_by_changing_ip(self):
-        self.enable_pin();self.post('/logout/',{})
-        for index in range(5):
-            self.client.post('/login/pin/',{'pin':'482975'},secure=True,REMOTE_ADDR=f'192.0.2.{index}')
-        credential=PinCredential.objects.get(user=self.owner)
-        self.assertGreater(credential.blocked_until,timezone.now())
-        self.client.post('/login/pin/',{'pin':PIN},secure=True,REMOTE_ADDR='192.0.2.100')
-        self.assertNotIn('_auth_user_id',self.client.session)
-        # Password fallback remains usable during PIN cooldown.
-        self.assertEqual(self.client.post('/login/',{'username':self.owner.username,'password':PASSWORD},secure=True).status_code,302)
-
-    def test_pin_reset_disable_revocation_password_change_and_disabled_account(self):
-        for action in ('revoke','disable'):
-            self.enable_pin()
-            response=self.post('/api/security/pin/',{'action':action,'password':PASSWORD,'confirmed':True},secure=True)
-            self.assertTrue(response.json()['ok'])
-            self.assertFalse(PinDevice.objects.filter(revoked=False).exists())
-        self.enable_pin()
-        self.owner.set_password('Another-fictional-passphrase-42!');self.owner.save()
-        self.client.post('/logout/')
-        self.client.post('/login/pin/',{'pin':PIN},secure=True)
-        self.assertNotIn('_auth_user_id',self.client.session)
-        self.owner.is_active=False;self.owner.save()
-        self.client.post('/login/pin/',{'pin':PIN},secure=True)
-        self.assertNotIn('_auth_user_id',self.client.session)
-
-    def test_pin_enrollment_requires_password_confirmation_csrf_and_strong_pin(self):
-        for data in ({'pin':'123456','pin_confirmation':'123456'}, {'pin':'839274','pin_confirmation':'839275'}, {'pin':'839274','pin_confirmation':'839274','confirmed':False}):
-            response=self.post('/api/security/pin/',{'action':'enable','password':PASSWORD,'confirmed':True,**data},secure=True)
-            self.assertEqual(response.status_code,400)
-        self.assertFalse(self.post('/api/security/pin/',{'action':'disable','password':'incorrect','confirmed':True},secure=True).json()['ok'])
-        csrf=Client(enforce_csrf_checks=True);csrf.force_login(self.owner)
-        self.assertEqual(csrf.post('/api/security/pin/',{},secure=True).status_code,403)
-        self.assertFalse(PinDevice.objects.exists())
-
     def test_security_writes_and_audits_roll_back_together(self):
         count=AuditEvent.objects.count()
         with self.assertRaises(RuntimeError):
@@ -228,14 +162,3 @@ class PrivacyPinTests(TestCase):
         self.private.loan=loan;self.private.save()
         self.client.force_login(self.admin)
         self.assertEqual(self.client.get('/api/snapshot/').json()['loans'],[])
-
-    def test_account_deleted_during_pin_request_is_rejected_gracefully(self):
-        from tracker.security import digest
-        user=get_user_model().objects.create_user('deleted-pin-fixture',password=PASSWORD)
-        device=PinDevice.objects.create(user=user,verifier=digest('fictional-device-token-with-enough-characters'),password_stamp=digest(user.password),expires_at=timezone.now()+timedelta(days=1))
-        get_user_model().objects.filter(pk=user.pk).delete()
-        self.client.logout()
-        with patch('tracker.security.trusted',return_value=device):
-            response=self.client.post('/login/pin/',{'pin':PIN},secure=True)
-        self.assertEqual(response.status_code,200)
-        self.assertNotIn('_auth_user_id',self.client.session)
