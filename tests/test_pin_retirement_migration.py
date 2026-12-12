@@ -1,5 +1,6 @@
 """Upgrade/rollback checks against the real migration and database audit triggers."""
 import importlib
+from types import SimpleNamespace
 from datetime import timedelta
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
@@ -72,8 +73,7 @@ class PinRetirementMigrationTests(TransactionTestCase):
         state = MigrationExecutor(connection).loader.project_state(NEW).apps
         migration = importlib.import_module('tracker.migrations.0008_retire_pin_credentials')
         with self.assertRaises(RuntimeError), transaction.atomic():
-            with connection.schema_editor(atomic=False) as editor:
-                migration.retire_pins(state, editor)
+            migration.retire_pins(state, SimpleNamespace(connection=connection))
             raise RuntimeError('Simulated later migration failure')
         credential.refresh_from_db(); device.refresh_from_db()
         self.assertEqual(credential.pin_hash, user.password)
