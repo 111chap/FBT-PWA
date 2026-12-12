@@ -123,6 +123,12 @@ class PasswordOnlyTests(TestCase):
         user.is_active = True; user.set_unusable_password(); user.save()
         self.assertFalse(Client().login(username='member', password=''))
 
+    def test_even_a_legacy_empty_hash_cannot_sign_in_without_a_password(self):
+        User.objects.create_user('legacy-blank-fixture', password='')
+        response = self.client.post('/login/', {'username': 'legacy-blank-fixture', 'password': ''})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
     def test_password_and_retired_routes_keep_csrf_protection(self):
         User.objects.create_user('member', password='1')
         client = Client(enforce_csrf_checks=True)
