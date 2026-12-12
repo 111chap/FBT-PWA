@@ -2,11 +2,11 @@
 
 A self-hosted family bill and loan repayment tracker for Android, iPhone, and desktop browsers. Keep due dates, manual payments, and reminders together on a family NAS.
 
-**Stage: working development application.** Validate each release on your NAS and phones after backing up. See the [verification record](docs/VERIFICATION.md) and [privacy/PIN upgrade notes](docs/PRIVACY-PIN-AND-BILL-TYPES.md).
+**Stage: working development application.** Validate each release on your NAS and phones after backing up. See the [verification record](docs/VERIFICATION.md) and [privacy upgrade notes](docs/PRIVACY-PIN-AND-BILL-TYPES.md) and [password-only upgrade notes](docs/PASSWORD-ONLY-UPGRADE.md).
 
 ## What works
 
-- Family accounts, one-time administrator enrollment, password sign-in, and optional PIN sign-in on enrolled devices.
+- Family accounts, one-time administrator enrollment, password sign-in with a nonempty password (short and numeric passwords are supported).
 - Private and Family bills, owner management, and logged, password-confirmed emergency administrator visibility.
 - Guided Utilities/Loan/One-time bill entry, live installment previews, partial/full payments, and CSV export.
 - Shared paid-bills history with payer/recorder filters and read-only offline access.

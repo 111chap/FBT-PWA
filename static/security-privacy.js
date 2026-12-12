@@ -20,19 +20,6 @@
       return !snapshot?.emergency && record.owner_id===snapshot?.user.id ? `<button type="button" class="button secondary sharing-control" data-kind="${kind}" data-record="${record.id}" data-online>Change sharing</button>` : '';
     }
   };
-  $('pin-settings-open').addEventListener('click',()=>{if(!online||snapshot?.emergency)return;$('pin-settings-form').reset();$('pin-settings-error').textContent='';pinFields();$('pin-dialog').showModal();});
-  function pinFields(){const enabled=$('pin-settings-form').elements.action.value==='enable';$('pin-new-fields').hidden=!enabled;for(const field of $('pin-new-fields').querySelectorAll('input')){field.required=enabled;field.disabled=!enabled;}}
-  $('pin-settings-form').elements.action.addEventListener('change',pinFields);
-  $('pin-settings-form').addEventListener('submit',async event=>{
-    event.preventDefault();const form=event.currentTarget;if(form.dataset.busy)return;
-    const action=form.elements.action.value;
-    $('pin-dialog').close();
-    if(!await FBTReview({title:'Confirm PIN settings',rows:[['Action',form.elements.action.selectedOptions[0].textContent]],action:'Confirm changes',note:'Your password remains unchanged. Credential values are never shown in history.'})){$('pin-dialog').showModal();return;}
-    form.dataset.busy='yes';
-    try{const result=await config.request('/api/security/pin/',{method:'POST',body:JSON.stringify({...Object.fromEntries(new FormData(form)),confirmed:true})});if(!result.ok)throw new Error(result.error);form.reset();config.notify(action==='enable'||action==='enroll'?'This device is enrolled for PIN sign-in for 30 days.':'PIN device access updated.');}
-    catch(error){fail('pin-settings-error',error);$('pin-dialog').showModal();}
-    finally{delete form.dataset.busy;form.elements.password.value='';form.elements.pin.value='';form.elements.pin_confirmation.value='';}
-  });
   $('emergency-open').addEventListener('click',()=>{if(!online||snapshot?.emergency)return;$('emergency-form').reset();$('emergency-error').textContent='';$('emergency-dialog').showModal();});
   $('emergency-form').addEventListener('submit',async event=>{
     event.preventDefault();const form=event.currentTarget;if(form.dataset.busy)return;

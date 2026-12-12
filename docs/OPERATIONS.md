@@ -3,6 +3,10 @@
 For Overview breakdowns, draft-safe synchronization, payer labels, shared admin editing,
 and offline launches, see [the current behavior and deployment notes](OVERVIEW-SYNC-AND-OFFLINE.md).
 
+## Password-only upgrade
+
+Issue #47 retires PIN login and relaxes password strength rules without changing existing account passwords or business data. Read [migration 0008, complete backups and rollback notes](PASSWORD-ONLY-UPGRADE.md) before deploying.
+
 ## Receipt and QR storage upgrade
 
 Migration 0007 adds protected images and shared notes. **A database dump and .env alone are no longer a complete backup.** Use [the current upgrade, media backup and isolated restore guide](NOTES-RECEIPTS-QR-AND-REMINDERS.md), including `tools/backup_nas.sh`. Recreate the project with the updated Compose media volume. Earlier database-only examples below are components of a backup, not a complete recovery set.
@@ -19,7 +23,7 @@ The app does not install Docker, inspect arbitrary NAS addresses, modify DNS, or
 
 Configure a trusted Synology reverse proxy from the app's HTTPS hostname to HTTP `127.0.0.1:8787`. Configure the proxy to overwrite `X-Forwarded-Proto` with `https`. Keep `FBT_TRUST_PROXY=1` only with that trusted proxy and loopback-only port binding. Otherwise a client could claim a connection is secure.
 
-Use the same hostname in `FBT_ALLOWED_HOSTS` and the complete HTTPS origin in `FBT_TRUSTED_ORIGINS`. Do not use wildcards. All accounts belong to one household, with shared Family records and owner-only Private records. See [private bills, PINs, and migration notes](PRIVACY-PIN-AND-BILL-TYPES.md) before deploying this release.
+Use the same hostname in `FBT_ALLOWED_HOSTS` and the complete HTTPS origin in `FBT_TRUSTED_ORIGINS`. Do not use wildcards. All accounts belong to one household, with shared Family records and owner-only Private records. See [private bills and migration notes](PRIVACY-PIN-AND-BILL-TYPES.md) before deploying this release.
 
 ## Optional command-line configuration
 

@@ -163,7 +163,7 @@ class FirstRunTests(TestCase):
         self.client.post('/setup/',{'token':'test-one-time-secret-code','family_name':'Other','username':'intruder','password':'Another-long-private-pass-123'})
         self.assertEqual(User.objects.count(),1)
 
-    def test_bootstrap_rejects_weak_password(self):
+    def test_bootstrap_accepts_short_numeric_password(self):
         response=self.client.post('/setup/',{'token':'test-one-time-secret-code','family_name':'Test','username':'owner','password':'123'})
-        self.assertEqual(response.status_code,400)
-        self.assertFalse(User.objects.exists())
+        self.assertEqual(response.status_code,302)
+        self.assertTrue(User.objects.get().check_password('123'))
